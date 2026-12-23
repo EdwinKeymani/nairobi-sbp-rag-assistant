@@ -1,0 +1,1 @@
+Download the 3 official PDFs listed in README.md and place them inside this folder before running `python app.py` or `python eval_questions.py`.
