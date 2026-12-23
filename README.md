@@ -1,5 +1,11 @@
 # Nairobi County Single Business Permit (SBP) RAG Assistant
 
+**Live Demo:** https://<your-service-name>.onrender.com
+**GitHub Repo:** https://github.com/EdwinKeymani/nairobi-sbp-rag-assistant
+
+> **Deployment Note:** The local pipeline was built and evaluated using ChromaDB and `sentence-transformers` (`all-MiniLM-L6-v2`). To deploy reliably inside Render's 512 MB free-tier RAM limit without PyTorch CUDA overhead, the hosted API (`app.py`) uses a lightweight `scikit-learn` TF-IDF retriever over the same 220-word chunked PDFs and serves a dark minimal web chat UI at `/`.
+
+
 A source-grounded question-answering assistant for the Nairobi City County Single Business Permit (SBP) application process. Every answer is retrieved strictly from official public documents, quotes the exact source file and page number, and refuses to answer when the retrieved context does not pass the relevance gate.
 
 ## Tech Stack
