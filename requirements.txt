@@ -1,5 +1,4 @@
-chromadb
-sentence-transformers
-pypdf
 fastapi
 uvicorn
+pypdf
+scikit-learn

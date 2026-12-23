@@ -1,19 +1,14 @@
 import os
-import chromadb
-from chromadb.utils import embedding_functions
 from pypdf import PdfReader
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
 SOURCES_DIR = "./sources"
-DB_DIR = "./sbp_rag_db"
 
-client_db = chromadb.PersistentClient(path=DB_DIR)
-ef = embedding_functions.SentenceTransformerEmbeddingFunction(
-    model_name="all-MiniLM-L6-v2"
-)
-collection = client_db.get_or_create_collection(
-    name="nairobi_sbp_docs",
-    embedding_function=ef,
-)
+_chunks = []
+_metadatas = []
+_vectorizer = None
+_matrix = None
 
 
 def chunk_text(text, chunk_size=220, overlap=40):
@@ -28,10 +23,13 @@ def chunk_text(text, chunk_size=220, overlap=40):
 
 
 def index_folder(folder_path=SOURCES_DIR):
-    all_chunks, all_ids, all_metadatas = [], [], []
+    global _chunks, _metadatas, _vectorizer, _matrix
+    _chunks, _metadatas = [], []
+
     if not os.path.isdir(folder_path):
         print(f"Folder not found: {folder_path}")
         return
+
     for filename in sorted(os.listdir(folder_path)):
         if not filename.lower().endswith(".pdf"):
             continue
@@ -40,48 +38,44 @@ def index_folder(folder_path=SOURCES_DIR):
             text = (page.extract_text() or "").strip()
             if not text:
                 continue
-            for i, chunk in enumerate(chunk_text(text)):
-                all_chunks.append(chunk)
-                all_ids.append(f"{filename}_p{page_num}_c{i}")
-                all_metadatas.append({"source": filename, "page": page_num})
+            for chunk in chunk_text(text):
+                _chunks.append(chunk)
+                _metadatas.append({"source": filename, "page": page_num})
 
-    if all_chunks:
-        collection.upsert(
-            documents=all_chunks,
-            ids=all_ids,
-            metadatas=all_metadatas,
-        )
-        print(f"Indexed {len(all_chunks)} chunks from {folder_path}.")
+    if _chunks:
+        _vectorizer = TfidfVectorizer(stop_words="english")
+        _matrix = _vectorizer.fit_transform(_chunks)
+        print(f"Indexed {len(_chunks)} chunks from {folder_path}.")
     else:
-        print(f"No PDF text found in {folder_path}. Add the SBP PDFs first.")
+        print(f"No PDF text found in {folder_path}.")
 
 
-def answer_question(question, top_k=3, max_distance=0.65):
+def answer_question(question, top_k=3, min_score=0.08):
+    if not _chunks or _vectorizer is None or _matrix is None:
+        return "No indexed documents available."
 
-    results = collection.query(
-        query_texts=[question],
-        n_results=top_k,
-        include=["documents", "metadatas", "distances"],
-    )
-    docs = results["documents"][0]
-    metas = results["metadatas"][0]
-    dists = results["distances"][0]
+    q_vec = _vectorizer.transform([question])
+    scores = cosine_similarity(q_vec, _matrix).flatten()
+    top_indices = scores.argsort()[::-1][:top_k]
 
-    # Context gate: refuse if even the closest chunk is too far away semantically
-    if not docs or dists[0] > max_distance:
+    if scores[top_indices[0]] < min_score:
         return (
             "I cannot answer this from the collected Nairobi County SBP sources. "
             "No matching information was found."
         )
 
     lines = ["Answer grounded strictly in collected sources:\n"]
-    for i, (doc, meta, dist) in enumerate(zip(docs, metas, dists), start=1):
-        if dist > max_distance:
+    rank = 1
+    for idx in top_indices:
+        score = float(scores[idx])
+        if score < min_score:
             continue
-        source = meta.get("source", "Unknown") if meta else "Unknown"
-        page = meta.get("page", "?") if meta else "?"
-        snippet = doc[:350].replace("\n", " ")
-        lines.append(f'[{i}] Quote ({source}, Page {page}, dist={dist:.2f}): "{snippet}..."')
+        meta = _metadatas[idx]
+        snippet = _chunks[idx][:350].replace("\n", " ")
+        lines.append(
+            f'[{rank}] Quote ({meta["source"]}, Page {meta["page"]}, score={score:.2f}): "{snippet}..."'
+        )
+        rank += 1
     return "\n".join(lines)
 
 
